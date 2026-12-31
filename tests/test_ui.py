@@ -15,13 +15,22 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from PyQt6.QtCore import Qt  # noqa: E402
+from PyQt6.QtGui import QColor, QPalette  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QDialog, QLabel  # noqa: E402
 
 from game import CYRILLIC_LETTERS, HIDDEN_LETTER, Game  # noqa: E402
 from main import (  # noqa: E402
+    CORRECT_TEXT_COLOR,
+    FEEDBACK_BACKGROUNDS,
     FEEDBACK_DELAY_MS,
+    FEEDBACK_FADE_MS,
     KEYBOARD_ROWS,
+    STAR_BURST_COUNT,
+    STAR_SHOWER_COUNT,
+    SUBTITLE_COLOR,
+    TITLE_COLOR,
+    WRONG_TEXT_COLOR,
     MainWindow,
     TopicDialog,
 )
@@ -33,6 +42,19 @@ class FirstChoiceRandom:
 
     def choice(self, sequence):
         return sequence[0]
+
+
+class RecordingSounds:
+    """Заглушка звуковых эффектов, запоминающая вызовы."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def play_correct(self) -> None:
+        self.calls.append("correct")
+
+    def play_wrong(self) -> None:
+        self.calls.append("wrong")
 
 
 class MainWindowTests(unittest.TestCase):
@@ -341,6 +363,183 @@ class MainWindowTests(unittest.TestCase):
 
         self.assertEqual(window.feedback_label.text(), "")
         self.assertTrue(window.input.isEnabled())
+
+    def test_correct_feedback_sound_green_background_and_stars(self) -> None:
+        window = self.window
+        self.set_secret("АБРАКАДАБРА")
+        fake_sounds = RecordingSounds()
+        window._sounds = fake_sounds
+
+        self.guess("А")
+
+        self.assertEqual(fake_sounds.calls, ["correct"])
+        self.assertEqual(window.feedback_label.text(), "Правильно!")
+        self.assertEqual(window.root.theme, "correct")
+        self.assertEqual(
+            window.root.target_background_color,
+            QColor(FEEDBACK_BACKGROUNDS["correct"]),
+        )
+        self.assertTrue(window.star_overlay.is_active)
+        self.assertFalse(window.star_overlay.isHidden())
+        self.assertEqual(
+            len(window.star_overlay._stars),
+            STAR_BURST_COUNT + STAR_SHOWER_COUNT,
+        )
+        allowed_colors = {"#FFFFFF", "#BFDBFE", "#60A5FA", "#3B82F6"}
+        self.assertTrue(
+            all(
+                star.fill.name().upper() in allowed_colors
+                for star in window.star_overlay._stars
+            )
+        )
+
+        self.finish_feedback()
+
+        self.assertEqual(window.root.theme, "neutral")
+        self.assertEqual(
+            window.root.target_background_color,
+            QColor(FEEDBACK_BACKGROUNDS["neutral"]),
+        )
+        self.assertFalse(window.star_overlay.is_active)
+        self.assertTrue(window.star_overlay.isHidden())
+        self.assertEqual(fake_sounds.calls, ["correct"])
+
+    def test_wrong_feedback_sound_raspberry_background_without_stars(
+        self,
+    ) -> None:
+        window = self.window
+        self.set_secret("АБРАКАДАБРА")
+        fake_sounds = RecordingSounds()
+        window._sounds = fake_sounds
+
+        self.guess("Ю")
+
+        self.assertEqual(fake_sounds.calls, ["wrong"])
+        self.assertEqual(window.feedback_label.text(), "Неправильно!")
+        self.assertEqual(window.root.theme, "wrong")
+        self.assertEqual(
+            window.root.target_background_color,
+            QColor(FEEDBACK_BACKGROUNDS["wrong"]),
+        )
+        self.assertFalse(window.star_overlay.is_active)
+        self.assertTrue(window.star_overlay.isHidden())
+
+        self.finish_feedback()
+
+        self.assertEqual(window.root.theme, "neutral")
+        self.assertEqual(
+            window.root.target_background_color,
+            QColor(FEEDBACK_BACKGROUNDS["neutral"]),
+        )
+
+    def test_wrong_word_uses_wrong_sound_and_theme(self) -> None:
+        window = self.window
+        self.set_secret("РОСТОВ-НА-ДОНУ")
+        fake_sounds = RecordingSounds()
+        window._sounds = fake_sounds
+
+        self.submit_word("МОСКВА")
+
+        self.assertEqual(window.feedback_label.text(), "Не угадали!")
+        self.assertEqual(fake_sounds.calls, ["wrong"])
+        self.assertEqual(window.root.theme, "wrong")
+        self.assertFalse(window.star_overlay.is_active)
+
+    def test_word_win_shows_stars_without_feedback_sound(self) -> None:
+        window = self.window
+        self.set_secret("РОСТОВ-НА-ДОНУ")
+        fake_sounds = RecordingSounds()
+        window._sounds = fake_sounds
+
+        self.submit_word("РОСТОВ-НА-ДОНУ")
+
+        self.assertEqual(window.feedback_label.text(), "Победа!")
+        self.assertEqual(fake_sounds.calls, [])
+        self.assertEqual(window.root.theme, "neutral")
+        self.assertTrue(window.star_overlay.is_active)
+        self.assertFalse(window.star_overlay.isHidden())
+
+        # Новый раунд убирает звёзды и возвращает обычный фон.
+        window.new_word_button.click()
+        self.app.processEvents()
+        self.assertFalse(window.star_overlay.is_active)
+        self.assertTrue(window.star_overlay.isHidden())
+
+    def test_warnings_and_invalid_input_do_not_trigger_sound_or_stars(
+        self,
+    ) -> None:
+        window = self.window
+        self.set_secret("АБРАКАДАБРА")
+        fake_sounds = RecordingSounds()
+        window._sounds = fake_sounds
+
+        self.guess("1")
+        self.assertEqual(fake_sounds.calls, [])
+        self.assertEqual(window.root.theme, "neutral")
+        self.assertFalse(window.star_overlay.is_active)
+
+        self.guess("Б")
+        self.finish_feedback()
+        self.guess("б")
+        self.assertEqual(window.feedback_label.text(), "Эта буква уже открыта")
+        self.assertEqual(fake_sounds.calls, ["correct"])
+        self.assertEqual(window.root.theme, "neutral")
+        self.assertFalse(window.star_overlay.is_active)
+
+    def test_feedback_theme_recolors_title_and_footer(self) -> None:
+        window = self.window
+        title_role = QPalette.ColorRole.WindowText
+
+        window.root.set_theme("correct", animated=False)
+        self.assertEqual(window.root.background_color, QColor("#15803D"))
+        self.assertEqual(
+            window.title_label.palette().color(title_role),
+            QColor("#FFFFFF"),
+        )
+        self.assertEqual(
+            window.subtitle_label.palette().color(title_role),
+            QColor(CORRECT_TEXT_COLOR),
+        )
+        self.assertEqual(
+            window.footer_label.palette().color(title_role),
+            QColor(CORRECT_TEXT_COLOR),
+        )
+
+        window.root.set_theme("wrong", animated=False)
+        self.assertEqual(window.root.background_color, QColor("#C2185B"))
+        self.assertEqual(
+            window.title_label.palette().color(title_role),
+            QColor("#FFFFFF"),
+        )
+        self.assertEqual(
+            window.subtitle_label.palette().color(title_role),
+            QColor(WRONG_TEXT_COLOR),
+        )
+
+        window.root.set_theme("neutral", animated=False)
+        self.assertEqual(window.root.background_color, QColor("#EEF2FF"))
+        self.assertEqual(
+            window.title_label.palette().color(title_role),
+            QColor(TITLE_COLOR),
+        )
+        self.assertEqual(
+            window.footer_label.palette().color(title_role),
+            QColor(SUBTITLE_COLOR),
+        )
+
+    def test_star_overlay_finishes_and_hides_after_lifetime(self) -> None:
+        overlay = self.window.star_overlay
+        overlay.start()
+        self.assertTrue(overlay.is_active)
+        self.assertGreater(FEEDBACK_FADE_MS, 0)
+
+        for star in overlay._stars:
+            star.age = star.lifetime
+
+        overlay._tick()
+
+        self.assertFalse(overlay.is_active)
+        self.assertTrue(overlay.isHidden())
 
     def test_already_open_letter_does_not_start_timer(self) -> None:
         window = self.window

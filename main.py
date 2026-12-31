@@ -2,11 +2,28 @@
 
 from __future__ import annotations
 
+import math
+import random
 import sys
 from typing import Optional
 
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QFont
+from PyQt6.QtCore import (
+    QEasingCurve,
+    QElapsedTimer,
+    QEvent,
+    QPointF,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+)
+from PyQt6.QtGui import (
+    QColor,
+    QFont,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPen,
+)
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -29,6 +46,7 @@ from game import (
     Game,
     GuessResult,
 )
+from sounds import FeedbackSounds
 from words import (
     MIN_WORD_LETTERS,
     TOPIC_DESCRIPTIONS,
@@ -38,6 +56,30 @@ from words import (
 )
 
 FEEDBACK_DELAY_MS = 3000
+FEEDBACK_FADE_MS = 220
+
+# Цвета фона окна для разных исходов хода.
+FEEDBACK_BACKGROUNDS = {
+    "neutral": "#EEF2FF",
+    "correct": "#15803D",  # тёмно-зелёный
+    "wrong": "#C2185B",  # малиновый
+}
+TITLE_COLOR = "#1E1B4B"
+SUBTITLE_COLOR = "#64748B"
+CORRECT_TEXT_COLOR = "#DCFCE7"
+WRONG_TEXT_COLOR = "#FFE0EC"
+
+# Звёздочки при правильном ответе: белые и синие (заливка, ореол).
+STAR_PALETTE = (
+    ("#FFFFFF", "#60A5FA"),
+    ("#FFFFFF", "#93C5FD"),
+    ("#BFDBFE", "#FFFFFF"),
+    ("#60A5FA", "#FFFFFF"),
+    ("#3B82F6", "#DBEAFE"),
+)
+STAR_BURST_COUNT = 14
+STAR_SHOWER_COUNT = 16
+STAR_FRAME_INTERVAL_MS = 16
 
 KEYBOARD_ROWS = (
     "ЙЦУКЕНГШЩЗХЪ",
@@ -46,22 +88,16 @@ KEYBOARD_ROWS = (
 )
 
 APP_STYLE = """
-QFrame#root {
-    background-color: #EEF2FF;
-}
-
 QDialog#topicDialog {
     background-color: #EEF2FF;
 }
 
 QLabel#title {
-    color: #1E1B4B;
     font-size: 34px;
     font-weight: 800;
 }
 
 QLabel#subtitle {
-    color: #64748B;
     font-size: 15px;
     font-weight: 500;
 }
@@ -357,10 +393,407 @@ QLabel#topicMeta {
 }
 
 QLabel#footer {
-    color: #64748B;
     font-size: 13px;
 }
 """
+
+
+def _mix_color(start: QColor, end: QColor, progress: float) -> QColor:
+    """Линейно смешивает два цвета; progress от 0.0 до 1.0."""
+    t = min(1.0, max(0.0, progress))
+    return QColor(
+        round(start.red() + (end.red() - start.red()) * t),
+        round(start.green() + (end.green() - start.green()) * t),
+        round(start.blue() + (end.blue() - start.blue()) * t),
+    )
+
+
+class RootFrame(QFrame):
+    """Фон окна, который плавно меняет цвет при обратной связи."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("root")
+        self._theme = "neutral"
+        self._themed_labels: list[tuple[QLabel, dict[str, QColor]]] = []
+        self._current_bg = QColor(FEEDBACK_BACKGROUNDS["neutral"])
+        self._target_bg = QColor(self._current_bg)
+        self._current_label_colors: list[QColor] = []
+        self._target_label_colors: list[QColor] = []
+        self._from_bg = QColor(self._current_bg)
+        self._to_bg = QColor(self._current_bg)
+        self._from_labels: list[QColor] = []
+        self._to_labels: list[QColor] = []
+
+        self._animation = QVariantAnimation(self)
+        self._animation.setDuration(FEEDBACK_FADE_MS)
+        self._animation.setStartValue(0.0)
+        self._animation.setEndValue(1.0)
+        self._animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._animation.valueChanged.connect(self._on_fade_step)
+
+    @property
+    def theme(self) -> str:
+        """Текущая (целевая) тема фона: neutral, correct или wrong."""
+        return self._theme
+
+    @property
+    def background_color(self) -> QColor:
+        return QColor(self._current_bg)
+
+    @property
+    def target_background_color(self) -> QColor:
+        return QColor(self._target_bg)
+
+    def add_themed_label(
+        self,
+        label: QLabel,
+        *,
+        neutral: str,
+        correct: str,
+        wrong: str,
+    ) -> None:
+        """Добавляет подпись, цвет текста которой меняется вместе с фоном."""
+        colors = {
+            "neutral": QColor(neutral),
+            "correct": QColor(correct),
+            "wrong": QColor(wrong),
+        }
+        self._themed_labels.append((label, colors))
+        current = QColor(colors[self._theme])
+        self._current_label_colors.append(current)
+        self._target_label_colors.append(QColor(current))
+        self._apply_label_color(label, current)
+
+    def set_theme(self, theme: str, animated: bool = True) -> None:
+        if theme not in FEEDBACK_BACKGROUNDS:
+            raise ValueError(f"Неизвестная тема фона: {theme!r}")
+
+        target_bg = QColor(FEEDBACK_BACKGROUNDS[theme])
+        target_labels = [
+            QColor(colors[theme]) for _, colors in self._themed_labels
+        ]
+
+        self._theme = theme
+        self._animation.stop()
+        self._target_bg = QColor(target_bg)
+        self._target_label_colors = [QColor(color) for color in target_labels]
+
+        if not animated or (
+            target_bg == self._current_bg
+            and target_labels == self._current_label_colors
+        ):
+            self._current_bg = target_bg
+            self._set_current_labels(target_labels)
+            self.update()
+            return
+
+        self._from_bg = QColor(self._current_bg)
+        self._to_bg = target_bg
+        self._from_labels = [
+            QColor(color) for color in self._current_label_colors
+        ]
+        self._to_labels = target_labels
+        self._animation.start()
+
+    def _on_fade_step(self, value: object) -> None:
+        t = float(value)
+        self._current_bg = _mix_color(self._from_bg, self._to_bg, t)
+        colors = [
+            _mix_color(start, end, t)
+            for start, end in zip(self._from_labels, self._to_labels)
+        ]
+        self._set_current_labels(colors)
+        self.update()
+
+    def _set_current_labels(self, colors: list[QColor]) -> None:
+        for (label, _), color in zip(self._themed_labels, colors):
+            self._apply_label_color(label, color)
+        self._current_label_colors = [QColor(color) for color in colors]
+
+    @staticmethod
+    def _apply_label_color(label: QLabel, color: QColor) -> None:
+        palette = label.palette()
+        palette.setColor(QPalette.ColorRole.WindowText, color)
+        label.setPalette(palette)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (имя метода Qt)
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), self._current_bg)
+        painter.end()
+
+
+def _make_star_path(points: int, inner_ratio: float) -> QPainterPath:
+    """Строит путь звезды с внешним радиусом 1."""
+    path = QPainterPath()
+    for index in range(points * 2):
+        radius = 1.0 if index % 2 == 0 else inner_ratio
+        angle = -math.pi / 2 + index * math.pi / points
+        point = QPointF(radius * math.cos(angle), radius * math.sin(angle))
+        if index == 0:
+            path.moveTo(point)
+        else:
+            path.lineTo(point)
+    path.closeSubpath()
+    return path
+
+
+STAR_PATHS = {
+    "five": _make_star_path(5, 0.45),
+    "four": _make_star_path(4, 0.30),
+}
+
+
+class _Star:
+    """Одна летящая звёздочка."""
+
+    __slots__ = (
+        "x0",
+        "y0",
+        "vx",
+        "vy",
+        "gravity",
+        "sway_amp",
+        "sway_freq",
+        "phase",
+        "size",
+        "rotation",
+        "spin",
+        "age",
+        "lifetime",
+        "fill",
+        "halo",
+        "shape",
+        "twinkle_phase",
+        "twinkle_speed",
+    )
+
+
+class StarOverlay(QWidget):
+    """Прозрачный слой с праздничными звёздочками поверх окна."""
+
+    def __init__(
+        self,
+        parent: QWidget,
+        rng: Optional[random.Random] = None,
+    ) -> None:
+        super().__init__(parent)
+        self._rng = rng if rng is not None else random.Random()
+        self._stars: list[_Star] = []
+        self._timer = QTimer(self)
+        self._timer.setInterval(STAR_FRAME_INTERVAL_MS)
+        self._timer.timeout.connect(self._tick)
+        self._clock = QElapsedTimer()
+
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAutoFillBackground(False)
+        self.hide()
+        parent.installEventFilter(self)
+
+    @property
+    def is_active(self) -> bool:
+        return bool(self._stars)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if (
+            watched is self.parentWidget()
+            and event.type() == QEvent.Type.Resize
+        ):
+            self.setGeometry(self.parentWidget().rect())
+        return super().eventFilter(watched, event)
+
+    def start(self) -> None:
+        """Запускает праздничный сноп и «звёздный дождь»."""
+        width = max(self.width(), 1)
+        height = max(self.height(), 1)
+        self._stars = []
+
+        center_x = width * 0.5
+        center_y = height * 0.42
+        for _ in range(STAR_BURST_COUNT):
+            angle = self._rng.uniform(0.0, 2.0 * math.pi)
+            speed = self._rng.uniform(0.35, 0.95) * height
+            self._stars.append(
+                self._make_star(
+                    x0=center_x + self._rng.uniform(-0.06, 0.06) * width,
+                    y0=center_y + self._rng.uniform(-0.04, 0.04) * height,
+                    vx=math.cos(angle) * speed * 1.10,
+                    vy=math.sin(angle) * speed * 0.62 - height * 0.10,
+                    gravity=height * 0.55,
+                    sway_amp=self._rng.uniform(0.0, 0.008) * width,
+                    lifetime=self._rng.uniform(0.85, 1.35),
+                    size=self._rng.uniform(7.0, 13.0),
+                    spin=self._rng.uniform(-200.0, 200.0),
+                )
+            )
+
+        for _ in range(STAR_SHOWER_COUNT):
+            self._stars.append(
+                self._make_star(
+                    x0=self._rng.uniform(0.03, 0.97) * width,
+                    y0=self._rng.uniform(-0.10, 0.32) * height,
+                    vx=self._rng.uniform(-0.025, 0.025) * width,
+                    vy=self._rng.uniform(0.16, 0.36) * height,
+                    gravity=height * 0.10,
+                    sway_amp=self._rng.uniform(0.004, 0.014) * width,
+                    sway_freq=self._rng.uniform(3.0, 6.0),
+                    lifetime=self._rng.uniform(1.25, 2.05),
+                    size=self._rng.uniform(8.0, 17.0),
+                    spin=self._rng.uniform(-120.0, 120.0),
+                )
+            )
+
+        self.raise_()
+        self.show()
+        self._clock.restart()
+        self._timer.start()
+        self.update()
+
+    def stop(self) -> None:
+        self._timer.stop()
+        self._stars.clear()
+        self.hide()
+
+    def _make_star(
+        self,
+        *,
+        x0: float,
+        y0: float,
+        vx: float,
+        vy: float,
+        gravity: float,
+        sway_amp: float,
+        lifetime: float,
+        size: float,
+        spin: float,
+        sway_freq: Optional[float] = None,
+    ) -> _Star:
+        star = _Star()
+        star.x0 = x0
+        star.y0 = y0
+        star.vx = vx
+        star.vy = vy
+        star.gravity = gravity
+        star.sway_amp = sway_amp
+        star.sway_freq = (
+            sway_freq
+            if sway_freq is not None
+            else self._rng.uniform(2.0, 4.0)
+        )
+        star.phase = self._rng.uniform(0.0, 2.0 * math.pi)
+        star.size = size
+        star.rotation = self._rng.uniform(0.0, 360.0)
+        star.spin = spin
+        star.age = 0.0
+        star.lifetime = lifetime
+        fill, halo = self._rng.choice(STAR_PALETTE)
+        star.fill = QColor(fill)
+        star.halo = QColor(halo)
+        star.shape = self._rng.choice(
+            ("five", "four", "five", "four", "five")
+        )
+        star.twinkle_phase = self._rng.uniform(0.0, 2.0 * math.pi)
+        star.twinkle_speed = self._rng.uniform(7.0, 13.0)
+        return star
+
+    def _tick(self) -> None:
+        elapsed = self._clock.restart() / 1000.0
+        dt = min(max(elapsed, 0.0), 0.05)
+        for star in self._stars:
+            star.age += dt
+        self._stars = [
+            star for star in self._stars if star.age < star.lifetime
+        ]
+        if not self._stars:
+            self._timer.stop()
+            self.hide()
+            return
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (имя метода Qt)
+        if not self._stars:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        width = max(self.width(), 1)
+        height = max(self.height(), 1)
+
+        for star in self._stars:
+            fade_in = 0.10 * star.lifetime
+            fade_out_start = 0.52 * star.lifetime
+            if star.age < fade_in:
+                opacity = star.age / fade_in
+            elif star.age > fade_out_start:
+                opacity = max(
+                    0.0,
+                    1.0
+                    - (star.age - fade_out_start)
+                    / (star.lifetime - fade_out_start),
+                )
+            else:
+                opacity = 1.0
+            if opacity <= 0.0:
+                continue
+
+            opacity *= 0.86 + 0.14 * math.sin(
+                star.twinkle_speed * star.age + star.twinkle_phase
+            )
+
+            grow = min(1.0, star.age / 0.16)
+            grow = 1.0 - (1.0 - grow) ** 3
+            scale = star.size * (0.35 + 0.65 * grow)
+
+            x = (
+                star.x0
+                + star.vx * star.age
+                + star.sway_amp
+                * math.sin(star.sway_freq * star.age + star.phase)
+            )
+            y = (
+                star.y0
+                + star.vy * star.age
+                + 0.5 * star.gravity * star.age * star.age
+            )
+            if (
+                y + scale * 2 < 0
+                or y - scale * 2 > height
+                or x + scale * 2 < 0
+                or x - scale * 2 > width
+            ):
+                continue
+
+            path = STAR_PATHS[star.shape]
+            painter.save()
+            painter.translate(x, y)
+            painter.rotate(star.rotation + star.spin * star.age)
+            painter.scale(scale, scale)
+            painter.setPen(Qt.PenStyle.NoPen)
+
+            halo = QColor(star.halo)
+            halo.setAlpha(round(75 * opacity))
+            painter.setBrush(halo)
+            painter.save()
+            painter.scale(1.85, 1.85)
+            painter.drawPath(path)
+            painter.restore()
+
+            fill = QColor(star.fill)
+            fill.setAlpha(round(245 * opacity))
+            outline = QColor(
+                "#3B82F6" if star.fill.lightness() > 200 else "#FFFFFF"
+            )
+            outline.setAlpha(round(110 * opacity))
+            pen = QPen(outline, 1.0)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
+            painter.setBrush(fill)
+            painter.drawPath(path)
+            painter.restore()
+
+        painter.end()
 
 
 class LetterTile(QLabel):
@@ -657,6 +1090,7 @@ class MainWindow(QMainWindow):
         self._feedback_timer.setInterval(FEEDBACK_DELAY_MS)
         self._feedback_timer.timeout.connect(self._finish_feedback)
 
+        self._sounds = FeedbackSounds(parent=self)
         self._build_ui()
         self.setStyleSheet(APP_STYLE)
         self._center_on_screen()
@@ -665,8 +1099,8 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ UI
 
     def _build_ui(self) -> None:
-        root = QFrame()
-        root.setObjectName("root")
+        self.root = RootFrame()
+        root = self.root
         self.setCentralWidget(root)
 
         outer = QVBoxLayout(root)
@@ -679,12 +1113,14 @@ class MainWindow(QMainWindow):
         titles = QVBoxLayout()
         titles.setSpacing(2)
 
-        title = QLabel("ПОЛЕ ЧУДЕС")
-        title.setObjectName("title")
-        subtitle = QLabel("Угадайте длинное слово по буквам или целиком")
-        subtitle.setObjectName("subtitle")
-        titles.addWidget(title)
-        titles.addWidget(subtitle)
+        self.title_label = QLabel("ПОЛЕ ЧУДЕС")
+        self.title_label.setObjectName("title")
+        self.subtitle_label = QLabel(
+            "Угадайте длинное слово по буквам или целиком"
+        )
+        self.subtitle_label.setObjectName("subtitle")
+        titles.addWidget(self.title_label)
+        titles.addWidget(self.subtitle_label)
 
         self.round_badge = QLabel()
         self.round_badge.setObjectName("roundBadge")
@@ -832,13 +1268,35 @@ class MainWindow(QMainWindow):
         outer.addWidget(card)
         outer.addStretch(1)
 
-        footer = QLabel(
+        self.footer_label = QLabel(
             "Введите букву или переключитесь на слово целиком. "
             "Регистр не важен."
         )
-        footer.setObjectName("footer")
-        footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        outer.addWidget(footer)
+        self.footer_label.setObjectName("footer")
+        self.footer_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        outer.addWidget(self.footer_label)
+
+        self.root.add_themed_label(
+            self.title_label,
+            neutral=TITLE_COLOR,
+            correct="#FFFFFF",
+            wrong="#FFFFFF",
+        )
+        self.root.add_themed_label(
+            self.subtitle_label,
+            neutral=SUBTITLE_COLOR,
+            correct=CORRECT_TEXT_COLOR,
+            wrong=WRONG_TEXT_COLOR,
+        )
+        self.root.add_themed_label(
+            self.footer_label,
+            neutral=SUBTITLE_COLOR,
+            correct=CORRECT_TEXT_COLOR,
+            wrong=WRONG_TEXT_COLOR,
+        )
+
+        self.star_overlay = StarOverlay(root)
+        self.star_overlay.setGeometry(root.rect())
 
     def _center_on_screen(self) -> None:
         screen = QApplication.primaryScreen()
@@ -1105,6 +1563,23 @@ class MainWindow(QMainWindow):
         self.feedback_label.style().unpolish(self.feedback_label)
         self.feedback_label.style().polish(self.feedback_label)
         self.feedback_label.update()
+        self._apply_feedback_effects(text, kind)
+
+    def _apply_feedback_effects(self, text: str, kind: str) -> None:
+        """Звук, цвет фона и звёздочки в момент показа сообщения."""
+        if kind == "correct":
+            self.root.set_theme("correct")
+            self._sounds.play_correct()
+        elif kind == "wrong":
+            self.root.set_theme("wrong")
+            self._sounds.play_wrong()
+        else:
+            self.root.set_theme("neutral")
+
+        if kind == "correct" or text == "Победа!":
+            self.star_overlay.start()
+        else:
+            self.star_overlay.stop()
 
     def _set_input_enabled(self, enabled: bool) -> None:
         self.input.setEnabled(enabled)
