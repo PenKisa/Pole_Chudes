@@ -5,13 +5,14 @@ from __future__ import annotations
 import math
 import random
 import sys
-from typing import Optional
+from typing import Optional, Sequence
 
 from PyQt6.QtCore import (
     QEasingCurve,
     QElapsedTimer,
     QEvent,
     QPointF,
+    QRectF,
     Qt,
     QTimer,
     QVariantAnimation,
@@ -19,6 +20,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import (
     QColor,
     QFont,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPalette,
@@ -46,6 +48,13 @@ from game import (
     Game,
     GuessResult,
 )
+from multiplayer import (
+    MAX_PLAYER_NAME_LENGTH,
+    MAX_PLAYERS,
+    MIN_PLAYERS,
+    MultiplayerSession,
+    PlayerResult,
+)
 from sounds import FeedbackSounds
 from words import (
     MIN_WORD_LETTERS,
@@ -57,6 +66,9 @@ from words import (
 
 FEEDBACK_DELAY_MS = 3000
 FEEDBACK_FADE_MS = 220
+
+MODE_NORMAL = "normal"
+MODE_MULTIPLAYER = "multiplayer"
 
 # Цвета фона окна для разных исходов хода.
 FEEDBACK_BACKGROUNDS = {
@@ -88,7 +100,9 @@ KEYBOARD_ROWS = (
 )
 
 APP_STYLE = """
-QDialog#topicDialog {
+QDialog#topicDialog,
+QDialog#modeDialog,
+QDialog#playersDialog {
     background-color: #EEF2FF;
 }
 
@@ -395,7 +409,218 @@ QLabel#topicMeta {
 QLabel#footer {
     font-size: 13px;
 }
+
+QPushButton#modeButton {
+    background-color: #FFFFFF;
+    border: 2px solid #E2E8F0;
+    border-radius: 22px;
+    padding: 0;
+    text-align: left;
+}
+
+QPushButton#modeButton:hover {
+    border-color: #A5B4FC;
+    background-color: #F8FAFF;
+}
+
+QPushButton#modeButton:checked {
+    border-color: #4F46E5;
+    background-color: #EEF2FF;
+}
+
+QPushButton#modeButton:focus {
+    border-color: #6366F1;
+}
+
+QLabel#modeName {
+    color: #1E1B4B;
+    font-size: 22px;
+    font-weight: 800;
+}
+
+QLabel#modeDesc {
+    color: #475569;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+QLabel#modeMeta {
+    color: #6366F1;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+QLineEdit#playerInput {
+    background-color: #F8FAFC;
+    border: 2px solid #CBD5E1;
+    border-radius: 14px;
+    padding: 0 16px;
+    color: #1E293B;
+    font-size: 18px;
+    font-weight: 700;
+    selection-background-color: #C7D2FE;
+    selection-color: #1E1B4B;
+}
+
+QLineEdit#playerInput:focus {
+    background-color: #FFFFFF;
+    border: 2px solid #6366F1;
+}
+
+QPushButton#addPlayerButton {
+    background-color: #EEF2FF;
+    color: #4338CA;
+    border: 2px solid #C7D2FE;
+    border-radius: 24px;
+    font-size: 26px;
+    font-weight: 800;
+    padding: 0 0 4px 0;
+}
+
+QPushButton#addPlayerButton:hover {
+    background-color: #E0E7FF;
+    border-color: #818CF8;
+}
+
+QPushButton#addPlayerButton:pressed {
+    background-color: #C7D2FE;
+}
+
+QPushButton#addPlayerButton:disabled {
+    background-color: #F1F5F9;
+    border-color: #E2E8F0;
+    color: #94A3B8;
+}
+
+QLabel#dialogError {
+    color: #DC2626;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+QPushButton#finishButton {
+    background-color: #FFF1F2;
+    color: #BE123C;
+    border: 2px solid #FECDD3;
+    border-radius: 14px;
+    padding: 0 18px;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+QPushButton#finishButton:hover {
+    background-color: #FFE4E6;
+    border-color: #FDA4AF;
+}
+
+QPushButton#finishButton:pressed {
+    background-color: #FECDD3;
+    border-color: #FB7185;
+}
+
+QPushButton#finishButton:focus {
+    border-color: #FB7185;
+}
+
+QLabel#turnInfo {
+    color: #4338CA;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+QLabel#standingsTitle {
+    color: #1E1B4B;
+    font-size: 18px;
+    font-weight: 800;
+}
+
+QLabel#standingsNote {
+    color: #64748B;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QFrame#standingsRow {
+    background-color: #F8FAFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 12px;
+}
+
+QFrame#standingsRow[place="1"] {
+    background-color: #FFFBEB;
+    border-color: #FDE68A;
+}
+
+QFrame#standingsRow[place="2"] {
+    background-color: #F8FAFC;
+    border-color: #CBD5E1;
+}
+
+QFrame#standingsRow[place="3"] {
+    background-color: #FFF7ED;
+    border-color: #FED7AA;
+}
+
+QLabel#standingsPlace {
+    border-radius: 15px;
+    font-size: 15px;
+    font-weight: 800;
+}
+
+QLabel#standingsPlace[place="1"] {
+    background-color: #FDE68A;
+    color: #78350F;
+}
+
+QLabel#standingsPlace[place="2"] {
+    background-color: #E2E8F0;
+    color: #334155;
+}
+
+QLabel#standingsPlace[place="3"] {
+    background-color: #FED7AA;
+    color: #7C2D12;
+}
+
+QLabel#standingsName {
+    color: #1E1B4B;
+    font-size: 16px;
+    font-weight: 700;
+}
+
+QLabel#standingsScore {
+    color: #4338CA;
+    font-size: 16px;
+    font-weight: 800;
+}
+
+QLabel#podiumTitle {
+    color: #1E1B4B;
+    font-size: 28px;
+    font-weight: 800;
+}
+
+QLabel#podiumSubtitle {
+    color: #64748B;
+    font-size: 14px;
+    font-weight: 500;
+}
 """
+
+
+def _center_dialog_on_parent(
+    dialog: QDialog, parent: Optional[QWidget]
+) -> None:
+    """Размещает диалог по центру родителя или экрана."""
+    frame = dialog.frameGeometry()
+    if parent is not None and parent.isVisible():
+        frame.moveCenter(parent.frameGeometry().center())
+    else:
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            return
+        frame.moveCenter(screen.availableGeometry().center())
+    dialog.move(frame.topLeft())
 
 
 def _mix_color(start: QColor, end: QColor, progress: float) -> QColor:
@@ -923,6 +1148,268 @@ class TopicCard(QPushButton):
         layout.addStretch(1)
 
 
+class ModeCard(QPushButton):
+    """Карточка выбора режима игры."""
+
+    def __init__(
+        self,
+        mode: str,
+        title: str,
+        description: str,
+        meta: str,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.mode = mode
+        self.setObjectName("modeButton")
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(190)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self.setAccessibleName(f"Режим {title}")
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(26, 22, 26, 22)
+        layout.setSpacing(8)
+
+        name = QLabel(title)
+        name.setObjectName("modeName")
+        description_label = QLabel(description)
+        description_label.setObjectName("modeDesc")
+        description_label.setWordWrap(True)
+        meta_label = QLabel(meta)
+        meta_label.setObjectName("modeMeta")
+
+        for label in (name, description_label, meta_label):
+            label.setAttribute(
+                Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+            )
+            layout.addWidget(label)
+        layout.addStretch(1)
+
+
+class ModeDialog(QDialog):
+    """Окно выбора одного из двух режимов перед выбором темы."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("modeDialog")
+        self.setModal(True)
+        self.setStyleSheet(APP_STYLE)
+        self.setMinimumSize(760, 470)
+        self.resize(820, 500)
+
+        self._selected_mode: Optional[str] = None
+        self._group = QButtonGroup(self)
+        self._group.setExclusive(True)
+        self._cards: dict[str, ModeCard] = {}
+        self._build_ui()
+        _center_dialog_on_parent(self, parent)
+
+    @property
+    def selected_mode(self) -> Optional[str]:
+        return self._selected_mode
+
+    def _build_ui(self) -> None:
+        self.setWindowTitle("Поле чудес — выбор режима")
+        root = QVBoxLayout(self)
+        root.setContentsMargins(34, 28, 34, 26)
+        root.setSpacing(0)
+
+        title = QLabel("Выберите режим игры")
+        title.setObjectName("dialogTitle")
+        subtitle = QLabel(
+            "Обычная игра — для одного игрока. "
+            "Игра с участниками — общий счёт и подиум победителей."
+        )
+        subtitle.setObjectName("dialogSubtitle")
+        subtitle.setWordWrap(True)
+        root.addWidget(title)
+        root.addSpacing(6)
+        root.addWidget(subtitle)
+        root.addSpacing(26)
+
+        cards = QHBoxLayout()
+        cards.setSpacing(18)
+        options = (
+            (
+                MODE_NORMAL,
+                "Обычная игра",
+                "Классические правила: угадывайте слово по буквам "
+                "или целиком без подсчёта очков.",
+                "1 игрок · без очков",
+            ),
+            (
+                MODE_MULTIPLAYER,
+                "Игра с участниками",
+                "Игроки ходят по очереди, зарабатывают очки за буквы "
+                "и слова. В конце — топ-3 и подиум.",
+                f"от {MIN_PLAYERS} до {MAX_PLAYERS} игроков · очки",
+            ),
+        )
+        for mode, card_title, description, meta in options:
+            card = ModeCard(mode, card_title, description, meta)
+            card.clicked.connect(
+                lambda _checked, value=mode: self._select_mode(value)
+            )
+            self._group.addButton(card)
+            self._cards[mode] = card
+            cards.addWidget(card)
+        root.addLayout(cards)
+        root.addStretch(1)
+        root.addSpacing(22)
+
+        actions = QHBoxLayout()
+        actions.addStretch(1)
+        self.confirm_button = QPushButton("Продолжить")
+        self.confirm_button.setObjectName("primaryButton")
+        self.confirm_button.setFixedHeight(52)
+        self.confirm_button.setMinimumWidth(200)
+        self.confirm_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.confirm_button.setDefault(True)
+        self.confirm_button.setEnabled(False)
+        self.confirm_button.clicked.connect(self.accept)
+        actions.addWidget(self.confirm_button)
+        root.addLayout(actions)
+
+    def _select_mode(self, mode: str) -> None:
+        self._selected_mode = mode
+        self.confirm_button.setEnabled(True)
+
+
+class PlayersDialog(QDialog):
+    """Окно ввода имён участников для игры с подсчётом очков."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("playersDialog")
+        self.setModal(True)
+        self.setStyleSheet(APP_STYLE)
+        self.setMinimumSize(720, 520)
+        self.resize(780, 580)
+
+        self._players: list[str] = []
+        self.name_inputs: list[QLineEdit] = []
+        self._build_ui()
+        _center_dialog_on_parent(self, parent)
+        for _ in range(MIN_PLAYERS):
+            self.add_player_field()
+
+    @property
+    def players(self) -> tuple[str, ...]:
+        return tuple(self._players)
+
+    def _build_ui(self) -> None:
+        self.setWindowTitle("Поле чудес — участники")
+        root = QVBoxLayout(self)
+        root.setContentsMargins(34, 28, 34, 26)
+        root.setSpacing(0)
+
+        title = QLabel("Кто будет играть?")
+        title.setObjectName("dialogTitle")
+        subtitle = QLabel(
+            f"Введите имена от {MIN_PLAYERS} до {MAX_PLAYERS} участников. "
+            "Новые игроки добавляются кнопкой «+»."
+        )
+        subtitle.setObjectName("dialogSubtitle")
+        subtitle.setWordWrap(True)
+        root.addWidget(title)
+        root.addSpacing(4)
+        root.addWidget(subtitle)
+        root.addSpacing(18)
+
+        self.fields_container = QWidget()
+        self.fields_layout = QGridLayout(self.fields_container)
+        self.fields_layout.setContentsMargins(0, 0, 0, 0)
+        self.fields_layout.setHorizontalSpacing(14)
+        self.fields_layout.setVerticalSpacing(12)
+        self.fields_layout.setColumnStretch(0, 1)
+        self.fields_layout.setColumnStretch(1, 1)
+        root.addWidget(self.fields_container)
+        root.addStretch(1)
+
+        self.error_label = QLabel("")
+        self.error_label.setObjectName("dialogError")
+        self.error_label.setWordWrap(True)
+        self.error_label.setMinimumHeight(22)
+        root.addWidget(self.error_label)
+        root.addSpacing(10)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(12)
+        self.add_button = QPushButton("+")
+        self.add_button.setObjectName("addPlayerButton")
+        self.add_button.setFixedSize(48, 48)
+        self.add_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_button.setAutoDefault(False)
+        self.add_button.setDefault(False)
+        self.add_button.setToolTip("Добавить участника")
+        self.add_button.setAccessibleName("Добавить участника")
+        self.add_button.clicked.connect(self.add_player_field)
+        actions.addWidget(self.add_button)
+
+        self.counter_label = QLabel("")
+        self.counter_label.setObjectName("dialogSubtitle")
+        actions.addWidget(self.counter_label)
+        actions.addStretch(1)
+
+        self.confirm_button = QPushButton("Продолжить")
+        self.confirm_button.setObjectName("primaryButton")
+        self.confirm_button.setFixedHeight(52)
+        self.confirm_button.setMinimumWidth(200)
+        self.confirm_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.confirm_button.setDefault(True)
+        self.confirm_button.clicked.connect(self._try_accept)
+        actions.addWidget(self.confirm_button)
+        root.addLayout(actions)
+
+    def add_player_field(self) -> None:
+        if len(self.name_inputs) >= MAX_PLAYERS:
+            return
+        index = len(self.name_inputs)
+        field = QLineEdit()
+        field.setObjectName("playerInput")
+        field.setFixedHeight(48)
+        field.setMaxLength(MAX_PLAYER_NAME_LENGTH)
+        field.setPlaceholderText(f"Имя участника {index + 1}")
+        field.setAccessibleName(f"Имя участника {index + 1}")
+        field.textChanged.connect(self._on_name_changed)
+        self.name_inputs.append(field)
+        self.fields_layout.addWidget(field, index // 2, index % 2)
+        self._update_counter()
+        QTimer.singleShot(0, field.setFocus)
+
+    def _update_counter(self) -> None:
+        self.counter_label.setText(
+            f"Игроков: {len(self._entered_names())} из {MAX_PLAYERS}"
+        )
+        self.add_button.setEnabled(len(self.name_inputs) < MAX_PLAYERS)
+
+    def _entered_names(self) -> list[str]:
+        return [
+            field.text().strip()
+            for field in self.name_inputs
+            if field.text().strip()
+        ]
+
+    def _on_name_changed(self, _text: str) -> None:
+        self.error_label.setText("")
+        self._update_counter()
+
+    def _try_accept(self) -> None:
+        entered = self._entered_names()
+        try:
+            session = MultiplayerSession(entered)
+        except (TypeError, ValueError) as error:
+            self.error_label.setText(str(error))
+            return
+        self._players = list(session.players)
+        self.error_label.setText("")
+        self.accept()
+
+
 class TopicDialog(QDialog):
     """Отдельное окно выбора темы перед игрой или следующим раундом."""
 
@@ -1065,10 +1552,275 @@ class TopicDialog(QDialog):
         self.move(frame.topLeft())
 
 
+class StandingsPanel(QWidget):
+    """Топ-3 участников по сумме очков; показывается вместо клавиатуры."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("standingsPanel")
+        self.entries: list[tuple[int, str, int]] = []
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
+
+        title = QLabel("Лучшие игроки по итогам раунда")
+        title.setObjectName("standingsTitle")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        note = QLabel("Сумма очков за все раунды")
+        note.setObjectName("standingsNote")
+        note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(title)
+        layout.addWidget(note)
+        layout.addSpacing(4)
+
+        self.rows_layout = QVBoxLayout()
+        self.rows_layout.setContentsMargins(0, 0, 0, 0)
+        self.rows_layout.setSpacing(6)
+        layout.addLayout(self.rows_layout)
+
+    def set_results(self, results: Sequence[PlayerResult]) -> None:
+        while self.rows_layout.count():
+            item = self.rows_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+
+        self.entries = [
+            (result.place, result.name, result.score) for result in results
+        ]
+        for place, name, score in self.entries:
+            self.rows_layout.addWidget(
+                self._make_row(place, name, score)
+            )
+        description = "; ".join(
+            f"{place} место — {name}, {score} очков"
+            for place, name, score in self.entries
+        )
+        self.setAccessibleName(f"Итоги раунда: {description}")
+
+    @staticmethod
+    def _make_row(place: int, name: str, score: int) -> QFrame:
+        row = QFrame()
+        row.setObjectName("standingsRow")
+        row.setProperty("place", str(place))
+        row.setFixedHeight(40)
+        row.setAccessibleName(
+            f"{place} место: {name}, {score} очков"
+        )
+
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(12, 4, 16, 4)
+        layout.setSpacing(12)
+
+        place_label = QLabel(str(place))
+        place_label.setObjectName("standingsPlace")
+        place_label.setProperty("place", str(place))
+        place_label.setFixedSize(30, 30)
+        place_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        name_label = QLabel(name)
+        name_label.setObjectName("standingsName")
+        score_label = QLabel(f"{score} очк.")
+        score_label.setObjectName("standingsScore")
+        score_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+
+        layout.addWidget(place_label)
+        layout.addWidget(name_label, 1)
+        layout.addWidget(score_label)
+        return row
+
+
+class PodiumWidget(QWidget):
+    """Рисованный подиум с тремя столбами и именами победителей."""
+
+    VISUAL_ORDER = (2, 1, 3)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("podiumWidget")
+        self.setMinimumHeight(320)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
+        self._places: dict[int, Optional[PlayerResult]] = {
+            1: None,
+            2: None,
+            3: None,
+        }
+        self._update_accessibility()
+
+    @property
+    def places(self) -> dict[int, Optional[PlayerResult]]:
+        return dict(self._places)
+
+    def set_players(self, results: Sequence[PlayerResult]) -> None:
+        self._places = {1: None, 2: None, 3: None}
+        for result in results:
+            if result.place in self._places:
+                self._places[result.place] = result
+        self._update_accessibility()
+        self.update()
+
+    def _update_accessibility(self) -> None:
+        parts = []
+        for place in (1, 2, 3):
+            result = self._places[place]
+            if result is None:
+                parts.append(f"{place} место свободно")
+            else:
+                parts.append(
+                    f"{place} место — {result.name}, {result.score} очков"
+                )
+        self.setAccessibleName("Подиум: " + "; ".join(parts))
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (имя метода Qt)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        width = float(self.width())
+        height = float(self.height())
+        base_y = height - 18.0
+        column_width = min(156.0, max(96.0, (width - 80.0) / 3.0 - 16.0))
+        gap = min(24.0, max(12.0, width * 0.025))
+        total_width = column_width * 3 + gap * 2
+        start_x = (width - total_width) / 2.0
+
+        max_column_height = max(120.0, min(260.0, height - 158.0))
+        height_ratios = {1: 0.72, 2: 0.54, 3: 0.38}
+        palette = {
+            1: ("#FDE68A", "#FBBF24", "#D97706", "#78350F"),
+            2: ("#F1F5F9", "#CBD5E1", "#94A3B8", "#334155"),
+            3: ("#FFEDD5", "#FDBA74", "#EA580C", "#7C2D12"),
+        }
+        empty_colors = ("#F8FAFC", "#E2E8F0", "#CBD5E1", "#64748B")
+
+        # Основание подиума.
+        ground_rect = QRectF(
+            start_x - 28.0, base_y - 4.0, total_width + 56.0, 14.0
+        )
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#E0E7FF"))
+        painter.drawRoundedRect(ground_rect, 7.0, 7.0)
+        painter.setBrush(QColor("#C7D2FE"))
+        painter.drawRoundedRect(
+            QRectF(
+                start_x - 12.0, base_y + 4.0, total_width + 24.0, 10.0
+            ),
+            5.0,
+            5.0,
+        )
+
+        for slot, place in enumerate(self.VISUAL_ORDER):
+            result = self._places[place]
+            column_height = max_column_height * height_ratios[place]
+            x = start_x + slot * (column_width + gap)
+            y = base_y - column_height
+            rect = QRectF(x, y, column_width, column_height)
+
+            if result is None:
+                top_color, bottom_color, edge_color, number_color = (
+                    empty_colors
+                )
+                gradient = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+                gradient.setColorAt(0.0, QColor("#FFFFFF"))
+                gradient.setColorAt(1.0, QColor("#F1F5F9"))
+            else:
+                top_color, bottom_color, edge_color, number_color = palette[
+                    place
+                ]
+                gradient = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+                gradient.setColorAt(0.0, QColor(top_color))
+                gradient.setColorAt(0.5, QColor(bottom_color))
+                gradient.setColorAt(1.0, QColor(edge_color))
+
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#C7D2FE"))
+            painter.drawRoundedRect(
+                rect.translated(0.0, 4.0), 16.0, 16.0
+            )
+            painter.setBrush(gradient)
+            painter.drawRoundedRect(rect, 16.0, 16.0)
+
+            painter.setPen(QPen(QColor(edge_color), 1.5))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(rect, 16.0, 16.0)
+
+            # Большой номер места на самом столбе.
+            number_font = QFont(self.font())
+            number_font.setPixelSize(46)
+            number_font.setWeight(QFont.Weight.ExtraBold)
+            painter.setFont(number_font)
+            painter.setPen(QColor(number_color))
+            number_rect = QRectF(
+                x, y + column_height * 0.34, column_width, 64.0
+            )
+            number_text = str(place) if result is not None else "—"
+            painter.drawText(
+                number_rect,
+                int(Qt.AlignmentFlag.AlignCenter),
+                number_text,
+            )
+
+            # Имя и очки над столбом.
+            label_center_x = x + column_width / 2.0
+            name_font = QFont(self.font())
+            name_font.setPixelSize(17)
+            name_font.setWeight(QFont.Weight.Bold)
+            painter.setFont(name_font)
+            painter.setPen(QColor("#1E1B4B" if result else "#64748B"))
+            name = result.name if result is not None else "Свободное место"
+            elided_name = painter.fontMetrics().elidedText(
+                name,
+                Qt.TextElideMode.ElideRight,
+                int(column_width + gap * 0.7),
+            )
+            name_rect = QRectF(
+                label_center_x - (column_width + gap) / 2.0,
+                y - 64.0,
+                column_width + gap,
+                26.0,
+            )
+            painter.drawText(
+                name_rect,
+                int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom),
+                elided_name,
+            )
+
+            score_font = QFont(self.font())
+            score_font.setPixelSize(14)
+            score_font.setWeight(QFont.Weight.DemiBold)
+            painter.setFont(score_font)
+            painter.setPen(QColor("#4338CA" if result else "#94A3B8"))
+            score_text = (
+                f"{result.score} очк." if result is not None else "—"
+            )
+            score_rect = QRectF(
+                label_center_x - (column_width + gap) / 2.0,
+                y - 36.0,
+                column_width + gap,
+                24.0,
+            )
+            painter.drawText(
+                score_rect,
+                int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop),
+                score_text,
+            )
+
+        painter.end()
+
+
 class MainWindow(QMainWindow):
     """Главное окно игры."""
 
-    def __init__(self, topic: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        topic: Optional[str] = None,
+        players: Optional[Sequence[str]] = None,
+    ) -> None:
         super().__init__()
         if topic is None:
             topic = TOPICS[0]
@@ -1084,6 +1836,13 @@ class MainWindow(QMainWindow):
         self.tiles: list[LetterTile] = []
         self.key_buttons: dict[str, LetterKey] = {}
         self.word_mode = False
+        self.mode = MODE_NORMAL
+        self.session: Optional[MultiplayerSession] = None
+        self._podium_visible = False
+        self._standings_visible = False
+        if players is not None:
+            self.mode = MODE_MULTIPLAYER
+            self.session = MultiplayerSession(players)
 
         self._feedback_timer = QTimer(self)
         self._feedback_timer.setSingleShot(True)
@@ -1130,17 +1889,30 @@ class MainWindow(QMainWindow):
         self.topic_badge.setObjectName("topicBadge")
         self.topic_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+        self.finish_button = QPushButton("Завершить игру")
+        self.finish_button.setObjectName("finishButton")
+        self.finish_button.setFixedHeight(42)
+        self.finish_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.finish_button.setAutoDefault(False)
+        self.finish_button.setDefault(False)
+        self.finish_button.clicked.connect(self._finish_game)
+        self.finish_button.hide()
+
         header.addLayout(titles)
         header.addStretch(1)
         header.addWidget(
             self.topic_badge, 0, Qt.AlignmentFlag.AlignVCenter
         )
         header.addWidget(self.round_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(
+            self.finish_button, 0, Qt.AlignmentFlag.AlignVCenter
+        )
         outer.addLayout(header)
         outer.addSpacing(16)
 
         card = QFrame()
         card.setObjectName("card")
+        self.card = card
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(30, 26, 30, 26)
         card_layout.setSpacing(12)
@@ -1164,6 +1936,13 @@ class MainWindow(QMainWindow):
         self.progress_label.setObjectName("progress")
         self.progress_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         card_layout.addWidget(self.progress_label)
+
+        self.turn_info_label = QLabel("")
+        self.turn_info_label.setObjectName("turnInfo")
+        self.turn_info_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.turn_info_label.hide()
+        card_layout.addWidget(self.turn_info_label)
+
         card_layout.addSpacing(2)
 
         self.input_row = QWidget()
@@ -1235,6 +2014,10 @@ class MainWindow(QMainWindow):
             keyboard_layout.addLayout(row_layout)
         card_layout.addWidget(self.keyboard)
 
+        self.standings_panel = StandingsPanel()
+        self.standings_panel.hide()
+        card_layout.addWidget(self.standings_panel)
+
         self.win_actions = QWidget()
         win_layout = QHBoxLayout(self.win_actions)
         win_layout.setContentsMargins(0, 0, 0, 0)
@@ -1264,6 +2047,40 @@ class MainWindow(QMainWindow):
         win_layout.addStretch(1)
         card_layout.addWidget(self.win_actions)
         self._hide_win_actions()
+
+        self.podium_screen = QWidget()
+        self.podium_screen.setObjectName("podiumScreen")
+        podium_layout = QVBoxLayout(self.podium_screen)
+        podium_layout.setContentsMargins(10, 4, 10, 4)
+        podium_layout.setSpacing(4)
+        podium_title = QLabel("Игра завершена")
+        podium_title.setObjectName("podiumTitle")
+        podium_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        podium_subtitle = QLabel(
+            "Итоги по сумме очков за все раунды"
+        )
+        podium_subtitle.setObjectName("podiumSubtitle")
+        podium_subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.podium_widget = PodiumWidget()
+        self.new_game_button = EnterButton("Новая игра")
+        self.new_game_button.setObjectName("primaryButton")
+        self.new_game_button.setFixedHeight(52)
+        self.new_game_button.setMinimumWidth(220)
+        self.new_game_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.new_game_button.setAutoDefault(False)
+        self.new_game_button.setDefault(False)
+        self.new_game_button.clicked.connect(self._start_new_game)
+
+        podium_layout.addWidget(podium_title)
+        podium_layout.addWidget(podium_subtitle)
+        podium_layout.addSpacing(4)
+        podium_layout.addWidget(self.podium_widget, 1)
+        podium_layout.addSpacing(8)
+        podium_layout.addWidget(
+            self.new_game_button, 0, Qt.AlignmentFlag.AlignHCenter
+        )
+        self.podium_screen.hide()
+        card_layout.addWidget(self.podium_screen)
 
         outer.addWidget(card)
         outer.addStretch(1)
@@ -1314,6 +2131,19 @@ class MainWindow(QMainWindow):
             self.game.new_round()
             self.round_number += 1
 
+        self._podium_visible = False
+        self._standings_visible = False
+        self.podium_screen.hide()
+        self.standings_panel.hide()
+        self.subtitle_label.show()
+        self.round_badge.show()
+        self.topic_badge.show()
+        self.footer_label.show()
+        self.word_container.show()
+        self.feedback_label.show()
+        self.progress_label.show()
+        self.finish_button.setVisible(self.session is not None)
+
         self.round_badge.setText(f"РАУНД {self.round_number}")
         self.topic_badge.setText(f"ТЕМА · {self.topic.upper()}")
         self.setWindowTitle(f"Поле чудес — {self.topic}")
@@ -1322,11 +2152,57 @@ class MainWindow(QMainWindow):
         self._update_progress()
         self._show_feedback("", "neutral")
         self._hide_win_actions()
+
+        self._update_turn_info()
         self.input_row.show()
         self.mode_button.show()
         self._set_input_enabled(True)
         self.input.setFocus()
         QTimer.singleShot(0, self.input.setFocus)
+
+    # ------------------------------------------------------ Участники и ходы
+
+    def _update_turn_info(self) -> None:
+        if (
+            self.session is None
+            or self._podium_visible
+            or self.game.is_won
+        ):
+            self.turn_info_label.hide()
+            return
+        player = self.session.active_player
+        self.turn_info_label.setText(
+            f"Ходит: {player} · всего очков: "
+            f"{self.session.score_of(player)}"
+        )
+        self.turn_info_label.show()
+
+    def _begin_next_turn(self) -> None:
+        if self.session is None:
+            return
+        self.session.advance_turn()
+        self._apply_input_mode(False)
+        self._show_feedback("", "neutral")
+        self._update_turn_info()
+        self.input_row.show()
+        self.mode_button.show()
+        self._set_input_enabled(True)
+        self.input.setFocus()
+        QTimer.singleShot(0, self.input.setFocus)
+
+    @staticmethod
+    def _format_score_delta(delta: int) -> str:
+        if delta >= 0:
+            return f"+{delta}"
+        return f"−{abs(delta)}"
+
+    def _show_round_results(self) -> None:
+        if self.session is None:
+            return
+        self._standings_visible = True
+        self.standings_panel.set_results(self.session.top(3))
+        self.standings_panel.show()
+        self.keyboard.hide()
 
     def _rebuild_tiles(self) -> None:
         while self.word_layout.count():
@@ -1409,7 +2285,8 @@ class MainWindow(QMainWindow):
         self._submit_letter()
 
     def _submit_letter(self) -> None:
-        result = self.game.guess(self.input.text())
+        raw_letter = self.input.text()
+        result = self.game.guess(raw_letter)
 
         if result is GuessResult.ROUND_OVER:
             return
@@ -1430,7 +2307,19 @@ class MainWindow(QMainWindow):
         self._update_tiles()
         self._update_progress()
 
-        if result in (GuessResult.CORRECT, GuessResult.WON):
+        if self.session is not None:
+            delta = self.session.apply_letter_result(
+                raw_letter, self.game.word, result
+            )
+            self._update_turn_info()
+            if result in (GuessResult.CORRECT, GuessResult.WON):
+                text = f"Правильно! {self._format_score_delta(delta)}"
+                kind = "correct"
+            else:
+                text = f"Неправильно! {self._format_score_delta(delta)}"
+                kind = "wrong"
+            self._show_feedback(text, kind)
+        elif result in (GuessResult.CORRECT, GuessResult.WON):
             self._show_feedback("Правильно!", "correct")
         else:
             self._show_feedback("Неправильно!", "wrong")
@@ -1439,7 +2328,8 @@ class MainWindow(QMainWindow):
         self._feedback_timer.start()
 
     def _submit_word(self) -> None:
-        result = self.game.guess_word(self.input.text())
+        raw_word = self.input.text()
+        result = self.game.guess_word(raw_word)
 
         if result is GuessResult.ROUND_OVER:
             return
@@ -1451,6 +2341,17 @@ class MainWindow(QMainWindow):
             return
 
         if result is GuessResult.WORD_WRONG:
+            if self.session is not None:
+                delta = self.session.apply_word_result(result)
+                self._update_turn_info()
+                self._apply_input_mode(False)
+                self._show_feedback(
+                    f"Не угадали! {self._format_score_delta(delta)}",
+                    "wrong",
+                )
+                self._set_input_enabled(False)
+                self._feedback_timer.start()
+                return
             self._apply_input_mode(False)
             self._set_input_enabled(True)
             self._show_feedback("Не угадали!", "wrong")
@@ -1461,6 +2362,17 @@ class MainWindow(QMainWindow):
             self.input.clear()
             self._update_tiles()
             self._update_progress()
+            if self.session is not None:
+                delta = self.session.apply_word_result(result)
+                self._update_turn_info()
+                self._show_feedback(
+                    f"Победа! {self._format_score_delta(delta)}", "win"
+                )
+                self.input_row.hide()
+                self.mode_button.hide()
+                self._set_input_enabled(False)
+                self._feedback_timer.start()
+                return
             self._show_word_win()
 
     def _show_word_win(self) -> None:
@@ -1474,11 +2386,27 @@ class MainWindow(QMainWindow):
 
     def _finish_feedback(self) -> None:
         if self.game.is_won:
+            if self.session is not None:
+                self.session.advance_turn()
+                self._apply_input_mode(False)
+                self._update_turn_info()
+                self._show_feedback("Слово разгадано!", "win")
+                self.input_row.hide()
+                self.mode_button.hide()
+                self._set_input_enabled(False)
+                self._show_round_results()
+                self._show_win_actions()
+                self.new_word_button.setFocus()
+                return
             self._show_feedback("Слово разгадано!", "win")
             self.input_row.hide()
             self.mode_button.hide()
             self._show_win_actions()
             self.new_word_button.setFocus()
+            return
+
+        if self.session is not None:
+            self._begin_next_turn()
             return
 
         self._show_feedback("", "neutral")
@@ -1513,6 +2441,76 @@ class MainWindow(QMainWindow):
         self.topic = topic
         self.game = Game(TOPIC_WORDS[topic])
         self.round_number += 1
+        self._prepare_round(advance=False)
+
+    # --------------------------------------------------- Завершение игры
+
+    def _finish_game(self) -> None:
+        if self.session is None or self._podium_visible:
+            return
+        self._feedback_timer.stop()
+        self._podium_visible = True
+        self._standings_visible = False
+        self.star_overlay.stop()
+        self.root.set_theme("neutral", animated=False)
+
+        for widget in (
+            self.word_container,
+            self.feedback_label,
+            self.progress_label,
+            self.turn_info_label,
+            self.input_row,
+            self.mode_button,
+            self.keyboard,
+            self.standings_panel,
+            self.win_actions,
+            self.finish_button,
+            self.round_badge,
+            self.topic_badge,
+            self.subtitle_label,
+            self.footer_label,
+        ):
+            widget.hide()
+        self._set_input_enabled(False)
+
+        self.podium_widget.set_players(self.session.top(3))
+        self.podium_screen.show()
+        self.new_game_button.setFocus()
+        QTimer.singleShot(0, self.new_game_button.setFocus)
+
+    def _start_new_game(self) -> None:
+        setup = choose_game_setup(self)
+        if setup is None:
+            return
+        mode, players, topic = setup
+        self._apply_new_game(mode, players, topic)
+
+    def _apply_new_game(
+        self,
+        mode: str,
+        players: Optional[Sequence[str]],
+        topic: str,
+    ) -> None:
+        if topic not in TOPIC_WORDS:
+            raise ValueError(f"Неизвестная тема: {topic!r}")
+        self._feedback_timer.stop()
+        self.star_overlay.stop()
+        self.root.set_theme("neutral", animated=False)
+
+        if mode == MODE_MULTIPLAYER:
+            if players is None:
+                raise ValueError("Для игры с участниками нужны имена")
+            self.session = MultiplayerSession(players)
+        else:
+            self.session = None
+        self.mode = mode
+        self.topic = topic
+        self.game = Game(TOPIC_WORDS[topic])
+        self.round_number = 1
+        self._podium_visible = False
+        self._standings_visible = False
+        self.podium_screen.hide()
+        self.podium_widget.set_players([])
         self._prepare_round(advance=False)
 
     # ------------------------------------------------------ Режим ввода
@@ -1576,12 +2574,14 @@ class MainWindow(QMainWindow):
         else:
             self.root.set_theme("neutral")
 
-        if kind == "correct" or text == "Победа!":
+        if kind == "correct" or text.startswith("Победа!"):
             self.star_overlay.start()
         else:
             self.star_overlay.stop()
 
     def _set_input_enabled(self, enabled: bool) -> None:
+        if self.session is not None and self._podium_visible:
+            enabled = False
         self.input.setEnabled(enabled)
         self.check_button.setEnabled(enabled)
         self.mode_button.setEnabled(enabled)
@@ -1594,9 +2594,39 @@ class MainWindow(QMainWindow):
             is_used = letter.replace("Ё", "Е") in used
             key.set_used(is_used)
             key.setEnabled(active and not is_used)
-        self.keyboard.setVisible(
-            not self.word_mode and not self.game.is_won
-        )
+        visible = not self.word_mode and not self.game.is_won
+        if self.session is not None:
+            visible = visible and not self._podium_visible
+        self.keyboard.setVisible(visible)
+
+
+def choose_game_setup(
+    parent: Optional[QWidget] = None,
+) -> Optional[tuple[str, Optional[tuple[str, ...]], str]]:
+    """Проводит пользователя через выбор режима, участников и темы."""
+    mode_dialog = ModeDialog(parent)
+    if mode_dialog.exec() != QDialog.DialogCode.Accepted:
+        return None
+    mode = mode_dialog.selected_mode
+    if mode is None:
+        return None
+
+    players: Optional[tuple[str, ...]] = None
+    if mode == MODE_MULTIPLAYER:
+        players_dialog = PlayersDialog(parent)
+        if players_dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        players = players_dialog.players
+        if not players:
+            return None
+
+    topic_dialog = TopicDialog(parent)
+    if topic_dialog.exec() != QDialog.DialogCode.Accepted:
+        return None
+    topic = topic_dialog.selected_topic
+    if topic is None:
+        return None
+    return mode, players, topic
 
 
 def main() -> int:
@@ -1606,14 +2636,12 @@ def main() -> int:
     app.setStyle("Fusion")
     app.setFont(QFont("Segoe UI", 10))
 
-    dialog = TopicDialog()
-    if dialog.exec() != QDialog.DialogCode.Accepted:
+    setup = choose_game_setup()
+    if setup is None:
         return 0
-    topic = dialog.selected_topic
-    if topic is None:
-        return 0
+    _mode, players, topic = setup
 
-    window = MainWindow(topic)
+    window = MainWindow(topic, players=players)
     window.show()
     return app.exec()
 
