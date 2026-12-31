@@ -80,11 +80,10 @@ class SoundFileTests(unittest.TestCase):
                 self.assertTrue(path.is_file(), path)
                 self.assertGreater(path.stat().st_size, 10000)
 
-    def test_volume_constants_are_moderate(self) -> None:
-        self.assertGreater(CORRECT_VOLUME, 0.0)
-        self.assertLess(CORRECT_VOLUME, 0.7)
-        self.assertGreater(WRONG_VOLUME, 0.0)
-        self.assertLess(WRONG_VOLUME, 0.7)
+    def test_volume_constants_are_audible_but_not_maximal(self) -> None:
+        for volume in (CORRECT_VOLUME, WRONG_VOLUME):
+            self.assertGreaterEqual(volume, 0.65)
+            self.assertLessEqual(volume, 0.90)
 
     def test_wav_format_duration_and_loudness(self) -> None:
         for name in ALL_FILES:
@@ -113,7 +112,7 @@ class SoundFileTests(unittest.TestCase):
                     / 32767
                 )
                 # Звук слышимый, но с запасом по громкости и без клиппинга.
-                self.assertGreater(rms, 0.04)
+                self.assertGreater(rms, 0.09)
                 self.assertLess(rms, 0.20)
                 self.assertLessEqual(peak, 0.80)
                 self.assertGreater(peak, rms)

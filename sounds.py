@@ -15,9 +15,10 @@ from typing import Any, Optional
 
 SOUND_DIR = Path(__file__).resolve().parent / "assets" / "sounds"
 
-# Громкость QSoundEffect (0.0–1.0). Умеренно: слышно, но не резко.
-CORRECT_VOLUME = 0.45
-WRONG_VOLUME = 0.38
+# Громкость QSoundEffect (0.0–1.0). Достаточно громко, чтобы звук было
+# хорошо слышно на ноутбуке, но с запасом до максимума.
+CORRECT_VOLUME = 0.75
+WRONG_VOLUME = 0.70
 
 CORRECT_FILES = ("correct_1.wav", "correct_2.wav", "correct_3.wav")
 WRONG_FILES = ("wrong_1.wav", "wrong_2.wav", "wrong_3.wav")
