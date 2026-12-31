@@ -32,6 +32,7 @@ class GameTests(unittest.TestCase):
         self.assertEqual(game.revealed_count, 0)
         self.assertEqual(game.total_letters, 11)
         self.assertEqual(game.guessed_letters, frozenset())
+        self.assertEqual(game.used_letters, frozenset())
 
     def test_correct_guess_opens_every_occurrence(self) -> None:
         game = self.make_game()
@@ -57,6 +58,26 @@ class GameTests(unittest.TestCase):
         self.assertIs(game.guess("Б"), GuessResult.CORRECT)
         self.assertIs(game.guess("б"), GuessResult.ALREADY_OPEN)
         self.assertEqual(game.guessed_letters, frozenset({"Б"}))
+        self.assertEqual(game.used_letters, frozenset({"Б"}))
+
+    def test_used_letters_include_correct_and_wrong_guesses(self) -> None:
+        game = self.make_game()
+        self.assertIs(game.guess("а"), GuessResult.CORRECT)
+        self.assertIs(game.guess("ю"), GuessResult.WRONG)
+        self.assertEqual(game.used_letters, frozenset({"А", "Ю"}))
+        self.assertEqual(game.guessed_letters, frozenset({"А"}))
+
+        self.assertIs(game.guess("1"), GuessResult.INVALID)
+        self.assertIs(game.guess("АБ"), GuessResult.INVALID)
+        self.assertEqual(game.used_letters, frozenset({"А", "Ю"}))
+        self.assertEqual(game.guessed_letters, frozenset({"А"}))
+
+    def test_used_letters_fold_yo_and_e(self) -> None:
+        game = self.make_game("САМОЛЁТ")
+        self.assertIs(game.guess("е"), GuessResult.CORRECT)
+        self.assertEqual(game.used_letters, frozenset({"Е"}))
+        self.assertIs(game.guess("ё"), GuessResult.ALREADY_OPEN)
+        self.assertEqual(game.used_letters, frozenset({"Е"}))
 
     def test_case_whitespace_and_yo_normalization(self) -> None:
         game = self.make_game("САМОЛЁТ")
@@ -73,6 +94,7 @@ class GameTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIs(game.guess(value), GuessResult.INVALID)
         self.assertEqual(game.guessed_letters, frozenset())
+        self.assertEqual(game.used_letters, frozenset())
 
     def test_win_after_all_unique_letters_are_guessed(self) -> None:
         game = self.make_game("АБАЖУР")
@@ -91,11 +113,14 @@ class GameTests(unittest.TestCase):
         game = Game(["АЛЬФА", "БЕТА"], rng=FirstChoiceRandom())
         self.assertEqual(game.word, "АЛЬФА")
         game.guess("А")
+        game.guess("Ю")
         self.assertEqual(game.guessed_letters, frozenset({"А"}))
+        self.assertEqual(game.used_letters, frozenset({"А", "Ю"}))
 
         game.new_round()
         self.assertEqual(game.word, "БЕТА")
         self.assertEqual(game.guessed_letters, frozenset())
+        self.assertEqual(game.used_letters, frozenset())
         self.assertEqual(game.revealed_count, 0)
         self.assertFalse(game.is_won)
 

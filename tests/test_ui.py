@@ -19,7 +19,12 @@ from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QDialog, QLabel  # noqa: E402
 
 from game import CYRILLIC_LETTERS, HIDDEN_LETTER, Game  # noqa: E402
-from main import FEEDBACK_DELAY_MS, MainWindow, TopicDialog  # noqa: E402
+from main import (  # noqa: E402
+    FEEDBACK_DELAY_MS,
+    KEYBOARD_ROWS,
+    MainWindow,
+    TopicDialog,
+)
 from words import TOPIC_WORDS, TOPICS  # noqa: E402
 
 
@@ -72,6 +77,24 @@ class MainWindowTests(unittest.TestCase):
     def press_enter(self) -> None:
         QTest.keyClick(self.window.input, Qt.Key.Key_Return)
         self.app.processEvents()
+
+    def key(self, letter: str):
+        return self.window.key_buttons[letter]
+
+    def click_key(self, letter: str) -> None:
+        self.key(letter).click()
+        self.app.processEvents()
+
+    def assert_key_used(self, letter: str) -> None:
+        key = self.key(letter)
+        self.assertTrue(key.is_used)
+        self.assertTrue(key.font().strikeOut())
+        self.assertFalse(key.isEnabled())
+
+    def assert_key_unused(self, letter: str) -> None:
+        key = self.key(letter)
+        self.assertFalse(key.is_used)
+        self.assertFalse(key.font().strikeOut())
 
     def submit_word(self, word: str) -> None:
         self.set_word_mode(True)
@@ -129,6 +152,144 @@ class MainWindowTests(unittest.TestCase):
         self.assertTrue(window._feedback_timer.isSingleShot())
         self.assertEqual(window._feedback_timer.interval(), FEEDBACK_DELAY_MS)
         self.assertEqual(FEEDBACK_DELAY_MS, 3000)
+
+    def test_keyboard_has_all_russian_letters(self) -> None:
+        window = self.window
+        ordered_letters = "".join(KEYBOARD_ROWS)
+        self.assertEqual(len(ordered_letters), 33)
+        self.assertEqual(ordered_letters, "ЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮЁ")
+        self.assertEqual(list(window.key_buttons), list(ordered_letters))
+        self.assertEqual(set(window.key_buttons), set(CYRILLIC_LETTERS))
+        self.assertFalse(window.keyboard.isHidden())
+        for letter, key in window.key_buttons.items():
+            with self.subTest(letter=letter):
+                self.assertEqual(key.text(), letter)
+                self.assert_key_unused(letter)
+                self.assertTrue(key.isEnabled())
+
+    def test_keyboard_click_fills_input_without_submitting(self) -> None:
+        window = self.window
+        self.set_secret("АБРАКАДАБРА")
+
+        self.click_key("А")
+
+        self.assertEqual(window.input.text(), "А")
+        self.assertEqual(window.feedback_label.text(), "")
+        self.assertEqual(window.game.used_letters, frozenset())
+        self.assertEqual(window.game.revealed_count, 0)
+        self.assertFalse(window._feedback_timer.isActive())
+        self.assert_key_unused("А")
+        self.assertTrue(self.key("А").isEnabled())
+
+        # До проверки букву можно заменить другой.
+        self.click_key("Б")
+        self.assertEqual(window.input.text(), "Б")
+        self.assertEqual(window.game.used_letters, frozenset())
+        self.assert_key_unused("А")
+        self.assert_key_unused("Б")
+
+    def test_keyboard_marks_correct_letter_after_check(self) -> None:
+        window = self.window
+        self.set_secret("АБРАКАДАБРА")
+
+        self.click_key("А")
+        window.check_button.click()
+        self.app.processEvents()
+
+        self.assertEqual(window.feedback_label.text(), "Правильно!")
+        self.assert_key_used("А")
+        for key in window.key_buttons.values():
+            self.assertFalse(key.isEnabled())
+
+        self.finish_feedback()
+
+        self.assert_key_used("А")
+        self.assert_key_unused("Б")
+        self.assertTrue(self.key("Б").isEnabled())
+
+    def test_keyboard_marks_wrong_letter_after_check(self) -> None:
+        window = self.window
+        self.set_secret("АБРАКАДАБРА")
+
+        self.click_key("Ю")
+        window.check_button.click()
+        self.app.processEvents()
+
+        self.assertEqual(window.feedback_label.text(), "Неправильно!")
+        self.assertEqual(window.feedback_label.property("kind"), "wrong")
+        self.assert_key_used("Ю")
+        for key in window.key_buttons.values():
+            self.assertFalse(key.isEnabled())
+
+        self.finish_feedback()
+
+        self.assert_key_used("Ю")
+        self.assert_key_unused("А")
+        self.assertTrue(self.key("А").isEnabled())
+        self.assertEqual(window.game.guessed_letters, frozenset())
+
+    def test_keyboard_crosses_both_yo_and_e_after_guess(self) -> None:
+        window = self.window
+        self.set_secret("АБРАКАДАБРА")
+
+        self.click_key("Е")
+        window.check_button.click()
+        self.app.processEvents()
+        self.finish_feedback()
+
+        self.assert_key_used("Е")
+        self.assert_key_used("Ё")
+        self.assert_key_unused("А")
+        self.assertTrue(self.key("А").isEnabled())
+
+        # Зачёркнутая клавиша больше не вводит букву.
+        window.input.clear()
+        self.click_key("Ё")
+        self.assertEqual(window.input.text(), "")
+
+    def test_keyboard_does_not_cross_keys_on_invalid_letter(self) -> None:
+        window = self.window
+        self.set_secret("АБРАКАДАБРА")
+
+        window.input.setText("1")
+        self.press_enter()
+
+        self.assertEqual(window.feedback_label.property("kind"), "warning")
+        for letter, key in window.key_buttons.items():
+            with self.subTest(letter=letter):
+                self.assert_key_unused(letter)
+                self.assertTrue(key.isEnabled())
+
+    def test_keyboard_hides_in_word_mode_and_keeps_used_keys(self) -> None:
+        window = self.window
+        self.set_secret("АБРАКАДАБРА")
+        self.click_key("А")
+        window.check_button.click()
+        self.app.processEvents()
+        self.finish_feedback()
+
+        self.set_word_mode(True)
+        self.assertTrue(window.keyboard.isHidden())
+        self.assert_key_used("А")
+
+        self.set_word_mode(False)
+        self.assertFalse(window.keyboard.isHidden())
+        self.assert_key_used("А")
+        self.assert_key_unused("Б")
+        self.assertTrue(self.key("Б").isEnabled())
+
+    def test_keyboard_click_clears_warning_feedback(self) -> None:
+        window = self.window
+        self.set_secret("АБРАКАДАБРА")
+
+        window.input.setText("1")
+        self.press_enter()
+        self.assertEqual(window.feedback_label.property("kind"), "warning")
+
+        self.click_key("А")
+        self.assertEqual(window.input.text(), "А")
+        self.assertEqual(window.feedback_label.text(), "")
+        self.assertEqual(window.feedback_label.property("kind"), "neutral")
 
     def test_correct_letter_and_delay(self) -> None:
         window = self.window
@@ -294,6 +455,7 @@ class MainWindowTests(unittest.TestCase):
         )
         self.assertTrue(window.input_row.isHidden())
         self.assertTrue(window.mode_button.isHidden())
+        self.assertTrue(window.keyboard.isHidden())
         self.assertFalse(window.win_actions.isHidden())
         self.assertFalse(window.new_word_button.isHidden())
         self.assertFalse(window.change_topic_button.isHidden())
@@ -407,6 +569,7 @@ class MainWindowTests(unittest.TestCase):
                 )
                 self.assertTrue(window.input_row.isHidden())
                 self.assertTrue(window.mode_button.isHidden())
+                self.assertTrue(window.keyboard.isHidden())
                 self.assertFalse(window.new_word_button.isHidden())
                 self.assertFalse(window.change_topic_button.isHidden())
                 self.assertFalse(window.input.isEnabled())
@@ -434,6 +597,11 @@ class MainWindowTests(unittest.TestCase):
         self.assertTrue(window.mode_button.isEnabled())
         self.assertEqual(window.input.text(), "")
         self.assertEqual(window.feedback_label.text(), "")
+        self.assertFalse(window.keyboard.isHidden())
+        for letter, key in window.key_buttons.items():
+            with self.subTest(letter=letter):
+                self.assert_key_unused(letter)
+                self.assertTrue(key.isEnabled())
         self.assert_all_tiles_hidden()
         self.assertEqual(
             window.progress_label.text(),
@@ -444,6 +612,7 @@ class MainWindowTests(unittest.TestCase):
         window = self.window
         old_word = self.win_current_word()
         self.assertTrue(window.input_row.isHidden())
+        self.assertTrue(window.keyboard.isHidden())
 
         window.new_word_button.click()
         self.app.processEvents()
@@ -457,7 +626,12 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(window.feedback_label.text(), "")
         self.assertFalse(window.input_row.isHidden())
         self.assertFalse(window.mode_button.isHidden())
+        self.assertFalse(window.keyboard.isHidden())
         self.assertTrue(window.win_actions.isHidden())
+        for letter, key in window.key_buttons.items():
+            with self.subTest(letter=letter):
+                self.assert_key_unused(letter)
+                self.assertTrue(key.isEnabled())
         self.assert_all_tiles_hidden()
         self.assertEqual(
             window.progress_label.text(),

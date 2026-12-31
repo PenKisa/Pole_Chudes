@@ -39,6 +39,12 @@ from words import (
 
 FEEDBACK_DELAY_MS = 3000
 
+KEYBOARD_ROWS = (
+    "ЙЦУКЕНГШЩЗХЪ",
+    "ФЫВАПРОЛДЖЭ",
+    "ЯЧСМИТЬБЮЁ",
+)
+
 APP_STYLE = """
 QFrame#root {
     background-color: #EEF2FF;
@@ -276,6 +282,40 @@ QPushButton#secondaryButton:disabled {
     color: #94A3B8;
 }
 
+QPushButton#keyboardKey {
+    background-color: #FFFFFF;
+    color: #1E1B4B;
+    border: 1px solid #C7D2FE;
+    border-radius: 9px;
+    padding: 0;
+}
+
+QPushButton#keyboardKey:hover {
+    background-color: #EEF2FF;
+    border-color: #818CF8;
+}
+
+QPushButton#keyboardKey:pressed {
+    background-color: #E0E7FF;
+    border-color: #4F46E5;
+}
+
+QPushButton#keyboardKey:focus {
+    border-color: #4F46E5;
+}
+
+QPushButton#keyboardKey:disabled {
+    background-color: #F8FAFC;
+    border-color: #E2E8F0;
+    color: #64748B;
+}
+
+QPushButton#keyboardKey[used="true"] {
+    background-color: #F1F5F9;
+    border-color: #E2E8F0;
+    color: #94A3B8;
+}
+
 QPushButton#topicButton {
     background-color: #FFFFFF;
     border: 2px solid #E2E8F0;
@@ -367,6 +407,50 @@ class EnterButton(QPushButton):
             event.accept()
             return
         super().keyPressEvent(event)
+
+
+class LetterKey(QPushButton):
+    """Клавиша экранной русской клавиатуры."""
+
+    def __init__(
+        self, letter: str, parent: Optional[QWidget] = None
+    ) -> None:
+        super().__init__(letter, parent)
+        self.letter = letter
+        self._is_used = False
+        self.setObjectName("keyboardKey")
+        self.setFixedSize(44, 42)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAutoDefault(False)
+        self.setDefault(False)
+        self.setAccessibleName(f"Буква {letter}")
+
+        self._base_font = QFont(self.font())
+        self._base_font.setPixelSize(16)
+        self._base_font.setWeight(QFont.Weight.DemiBold)
+        self.setFont(self._base_font)
+
+    @property
+    def is_used(self) -> bool:
+        return self._is_used
+
+    def set_used(self, used: bool) -> None:
+        if self._is_used == used:
+            return
+        self._is_used = used
+        font = QFont(self._base_font)
+        font.setStrikeOut(used)
+        self.setFont(font)
+        self.setProperty("used", used)
+        self.setAccessibleName(
+            f"Буква {self.letter}, уже использована"
+            if used
+            else f"Буква {self.letter}"
+        )
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
 
 
 class TopicCard(QPushButton):
@@ -558,13 +642,14 @@ class MainWindow(QMainWindow):
         if topic not in TOPIC_WORDS:
             raise ValueError(f"Неизвестная тема: {topic!r}")
 
-        self.setMinimumSize(900, 620)
-        self.resize(1100, 700)
+        self.setMinimumSize(900, 700)
+        self.resize(1100, 780)
 
         self.topic = topic
         self.game = Game(TOPIC_WORDS[topic])
         self.round_number = 1
         self.tiles: list[LetterTile] = []
+        self.key_buttons: dict[str, LetterKey] = {}
         self.word_mode = False
 
         self._feedback_timer = QTimer(self)
@@ -690,6 +775,29 @@ class MainWindow(QMainWindow):
         card_layout.addWidget(
             self.mode_button, 0, Qt.AlignmentFlag.AlignHCenter
         )
+
+        self.keyboard = QWidget()
+        self.keyboard.setObjectName("keyboard")
+        keyboard_layout = QVBoxLayout(self.keyboard)
+        keyboard_layout.setContentsMargins(0, 0, 0, 0)
+        keyboard_layout.setSpacing(6)
+        for row_letters in KEYBOARD_ROWS:
+            row_layout = QHBoxLayout()
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(6)
+            row_layout.addStretch(1)
+            for letter in row_letters:
+                key = LetterKey(letter)
+                key.clicked.connect(
+                    lambda _checked=False, value=letter: self._on_keyboard_click(
+                        value
+                    )
+                )
+                self.key_buttons[letter] = key
+                row_layout.addWidget(key)
+            row_layout.addStretch(1)
+            keyboard_layout.addLayout(row_layout)
+        card_layout.addWidget(self.keyboard)
 
         self.win_actions = QWidget()
         win_layout = QHBoxLayout(self.win_actions)
@@ -820,6 +928,15 @@ class MainWindow(QMainWindow):
         )
 
     # ---------------------------------------------------------------- Ходы
+
+    def _on_keyboard_click(self, letter: str) -> None:
+        if self.word_mode or not self.input.isEnabled():
+            return
+        if letter.replace("Ё", "Е") in self.game.used_letters:
+            return
+        self.input.setText(letter)
+        self._on_text_edited(letter)
+        self.input.setFocus()
 
     def _on_text_edited(self, _text: str) -> None:
         if self.feedback_label.property("kind") in ("warning", "wrong"):
@@ -968,6 +1085,7 @@ class MainWindow(QMainWindow):
             self.input_caption.setText("Ваша буква:")
             self.check_button.setText("Проверить")
             self.mode_button.setText("Ввести слово целиком")
+        self._update_keyboard()
 
     # ------------------------------------------------------------ Оформление
 
@@ -992,6 +1110,18 @@ class MainWindow(QMainWindow):
         self.input.setEnabled(enabled)
         self.check_button.setEnabled(enabled)
         self.mode_button.setEnabled(enabled)
+        self._update_keyboard()
+
+    def _update_keyboard(self) -> None:
+        used = self.game.used_letters
+        active = self.input.isEnabled() and not self.word_mode
+        for letter, key in self.key_buttons.items():
+            is_used = letter.replace("Ё", "Е") in used
+            key.set_used(is_used)
+            key.setEnabled(active and not is_used)
+        self.keyboard.setVisible(
+            not self.word_mode and not self.game.is_won
+        )
 
 
 def main() -> int:

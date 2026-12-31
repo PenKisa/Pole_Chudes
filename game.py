@@ -85,6 +85,7 @@ class Game:
         self._word_key = ""
         self._required_letters: frozenset[str] = frozenset()
         self._guessed: set[str] = set()
+        self._used: set[str] = set()
         self.new_round()
 
     @property
@@ -96,6 +97,11 @@ class Game:
     def guessed_letters(self) -> frozenset[str]:
         """Множество уже открытых букв."""
         return frozenset(self._guessed)
+
+    @property
+    def used_letters(self) -> frozenset[str]:
+        """Все испробованные буквы, включая неверные (без различия «Ё»/«Е»)."""
+        return frozenset(self._used)
 
     @property
     def is_won(self) -> bool:
@@ -130,6 +136,7 @@ class Game:
             letter for letter in self._word_key if letter in FOLDED_LETTERS
         )
         self._guessed.clear()
+        self._used.clear()
 
     def display_letters(self) -> list[str]:
         """Буквы для отображения; пробелы и дефисы возвращаются как есть."""
@@ -153,6 +160,7 @@ class Game:
         letter = _fold_letter(raw_letter.strip().upper())
         if len(letter) != 1 or letter not in FOLDED_LETTERS:
             return GuessResult.INVALID
+        self._used.add(letter)
         if letter in self._guessed:
             return GuessResult.ALREADY_OPEN
 
