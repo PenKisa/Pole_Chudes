@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
 from game import HIDDEN_LETTER, Game, GuessResult
 from words import WORDS
 
-FEEDBACK_DELAY_MS = 6000
+FEEDBACK_DELAY_MS = 3000
 
 APP_STYLE = """
 QFrame#root {

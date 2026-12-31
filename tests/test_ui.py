@@ -70,7 +70,7 @@ class MainWindowTests(unittest.TestCase):
         )
         self.assertTrue(window._feedback_timer.isSingleShot())
         self.assertEqual(window._feedback_timer.interval(), FEEDBACK_DELAY_MS)
-        self.assertTrue(5000 <= FEEDBACK_DELAY_MS <= 7000)
+        self.assertEqual(FEEDBACK_DELAY_MS, 3000)
 
     def test_correct_letter_and_delay(self) -> None:
         window = self.window
